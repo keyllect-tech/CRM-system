@@ -1,0 +1,5 @@
+{$LAN_BIND_IP} {
+	tls internal
+	encode zstd gzip
+	reverse_proxy backend:8000
+}
