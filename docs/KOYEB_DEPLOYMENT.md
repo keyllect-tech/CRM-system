@@ -38,7 +38,20 @@ Koyeb deployment можно сделать из Dockerfile с build context `bac
 ## Deployment в панели
 
 1. Создайте Managed PostgreSQL в подходящем регионе и выберите план с необходимыми backup/retention. Это платный ресурс; стоимость и лимиты проверьте до подтверждения в панели.
-2. Для CRM Service используйте Dockerfile builder, контекст `backend/`, Dockerfile `Dockerfile`, HTTP port `8000`. Не включайте Scale-to-Zero: минимум instance должен быть `1`; не выбирайте Free instance, если он принудительно scale-to-zero. Koyeb по умолчанию использует TCP probe; для HTTP probe задайте `GET /api/v1/health/` и header `X-Forwarded-Proto: https`, чтобы Django корректно распознал TLS, завершённый на платформенном proxy, при включённом `SECURE_SSL_REDIRECT`. Сверяйте актуальные параметры в [Koyeb Health Checks](https://www.koyeb.com/docs/run-and-scale/health-checks).
+2. Создайте или настройте отдельный Django Web Service:
+   - Builder: **Dockerfile**. Koyeb по умолчанию выбирает Buildpack; наличие `Dockerfile` не переключает builder. Сообщение `buildpacks failed` означает, что текущий Service всё ещё настроен на Buildpacks. Builder задаётся в настройках Service Koyeb, а не в файлах этого проекта.
+   - Repository: `keyllect-tech/CRM-system`; branch: `main`.
+   - Work directory: `backend`; Dockerfile: `Dockerfile` внутри этой директории.
+   - Build command и Run command оставьте пустыми: используйте сборку и `CMD` из Dockerfile.
+   - Exposed port: `8000`, HTTP.
+
+   Для существующего Service эквивалентные параметры Koyeb CLI:
+
+   ```sh
+   koyeb service update <SERVICE_NAME> --git-builder docker --git-workdir backend --git-docker-dockerfile Dockerfile
+   ```
+
+   Не включайте Scale-to-Zero: минимум instance должен быть `1`; не выбирайте Free instance, если он принудительно scale-to-zero. Koyeb по умолчанию использует TCP probe; для HTTP probe задайте `GET /api/v1/health/` и header `X-Forwarded-Proto: https`, чтобы Django корректно распознал TLS, завершённый на платформенном proxy, при включённом `SECURE_SSL_REDIRECT`. Сверяйте актуальные параметры в [Koyeb Health Checks](https://www.koyeb.com/docs/run-and-scale/health-checks).
 3. Предпочтите приватную/internal connection URI из панели, если она доступна для выбранного региона/сети. Если Managed PostgreSQL требует публичный endpoint, включите TLS и ограничьте разрешённые source IP/security groups до нужных Koyeb services либо временного адреса миграционного runner; не оставляйте unrestricted inbound. Никогда не копируйте URI в issue, build arg, Dockerfile, frontend, CI output или команду, которая печатает environment.
 4. Добавьте переменные из таблицы. Проверьте public domain substitution через фактический домен сервиса и явно задайте host/CSRF. Не используйте wildcard host/origin.
 5. Для первой установки мигрируйте только новую пустую БД: сначала просмотрите `python manage.py showmigrations` и `python manage.py migrate --plan` в one-off job/Console, затем выполните `python manage.py migrate` отдельным управляемым шагом. Не запускайте миграции автоматически при каждом старте web worker.
