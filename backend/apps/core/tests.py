@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +24,64 @@ from apps.sales.models import Opportunity
 from config import settings
 
 
+class DjangoSettingsEnvironmentTests(SimpleTestCase):
+    def run_settings_import(self, *, debug: bool):
+        environment = os.environ.copy()
+        for name in (
+            "DJANGO_DEBUG",
+            "DJANGO_SECRET_KEY",
+            "DJANGO_ALLOWED_HOSTS",
+            "DATABASE_URL",
+            "POSTGRES_PASSWORD",
+        ):
+            environment.pop(name, None)
+        environment.update(
+            {
+                "DJANGO_SKIP_ROOT_ENV_FILE": "1",
+                "DJANGO_SETTINGS_MODULE": "config.settings",
+                "DJANGO_DEBUG": str(debug).lower(),
+            }
+        )
+        if not debug:
+            environment.update(
+                {
+                    "DATABASE_URL": (
+                        "postgresql://test:test@127.0.0.1:5432/test?sslmode=require"
+                    ),
+                    "DJANGO_ALLOWED_HOSTS": "localhost",
+                }
+            )
+        return subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from django.conf import settings; "
+                "assert settings.DEBUG is " + str(debug) + "; "
+                "assert settings.SECRET_KEY; "
+                "print('settings-loaded')",
+            ],
+            capture_output=True,
+            check=False,
+            env=environment,
+            text=True,
+        )
+
+    def test_debug_mode_loads_without_secret_key(self):
+        result = self.run_settings_import(debug=True)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("settings-loaded", result.stdout)
+
+    def test_production_mode_requires_secret_key(self):
+        result = self.run_settings_import(debug=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "DJANGO_SECRET_KEY must be configured when DJANGO_DEBUG is disabled.",
+            result.stderr,
+        )
+
+
 class PublicEndpointTests(SimpleTestCase):
     def setUp(self):
         self.client = APIClient()
@@ -30,6 +90,13 @@ class PublicEndpointTests(SimpleTestCase):
         response = self.client.get("/api/v1/test/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "ok")
+
+    @patch("apps.core.views.connection")
+    def test_root_health_endpoint_reports_database_status(self, connection):
+        connection.cursor.return_value.__enter__.return_value.fetchone.return_value = (1,)
+        response = self.client.get("/health/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"status": "ok", "database": "ok"})
 
     @patch("apps.core.views.connection")
     def test_health_endpoint_reports_database_status(self, connection):
@@ -41,9 +108,13 @@ class PublicEndpointTests(SimpleTestCase):
     @patch("apps.core.views.connection")
     def test_health_reports_database_failure(self, connection):
         connection.cursor.side_effect = DatabaseError("database down")
-        response = self.client.get("/api/v1/health/")
+        response = self.client.get("/health/")
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.data["database"], "unavailable")
+        self.assertEqual(
+            response.data,
+            {"status": "unhealthy", "database": "unavailable"},
+        )
+        self.assertNotIn(b"database down", response.content)
 
 
 class StagingDatabaseCheckCommandTests(SimpleTestCase):

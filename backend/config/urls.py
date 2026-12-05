@@ -52,6 +52,7 @@ router.register("notifications", NotificationViewSet, basename="notification")
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("health/", HealthView.as_view(), name="root-health"),
     path("api/v1/health/", HealthView.as_view(), name="health"),
     path("api/v1/test/", TestView.as_view(), name="test"),
     path("api/v1/dashboard/", DashboardView.as_view(), name="dashboard"),
