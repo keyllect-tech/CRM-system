@@ -68,6 +68,24 @@ class BusinessMembershipApiTests(TestCase):
         self.assertFalse(new_user.is_superuser)
         self.assertNotEqual(new_user.password, "V3ry-Strong!test-passphrase-2026")
 
+    def test_admin_can_read_financial_transactions(self):
+        response = self.admin_client.get(reverse("financial-transaction-list"))
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["count"], 0)
+
+    def test_finance_capabilities_allow_manager_reads_but_restrict_expense_creation(self):
+        manager_client = APIClient()
+        manager_client.force_authenticate(self.manager)
+        url = reverse("financial-transaction-list")
+
+        self.assertEqual(manager_client.get(url).status_code, 200)
+        self.assertEqual(manager_client.post(url, {}, format="json").status_code, 403)
+
+        cashier_client = APIClient()
+        cashier_client.force_authenticate(self.cashier)
+        self.assertEqual(cashier_client.get(url).status_code, 403)
+
     @patch(
         "apps.businesses.management.commands.bootstrap_store_admin.getpass",
         side_effect=[

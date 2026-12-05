@@ -12,14 +12,6 @@ from apps.finance.serializers import (
 from apps.operations.models import AuditLog
 
 
-class FinancePermission(HasBusinessCapability):
-    capabilities_by_action = {
-        "list": "finance.reports.view",
-        "retrieve": "finance.reports.view",
-        "create": "finance.manage",
-    }
-
-
 class FinancialTransactionViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -27,7 +19,12 @@ class FinancialTransactionViewSet(
     viewsets.GenericViewSet,
 ):
     serializer_class = FinancialTransactionSerializer
-    permission_classes = [FinancePermission]
+    permission_classes = [HasBusinessCapability]
+    capabilities_by_action = {
+        "list": "finance.reports.view",
+        "retrieve": "finance.reports.view",
+        "create": "finance.manage",
+    }
 
     def get_queryset(self):
         return (
