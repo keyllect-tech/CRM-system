@@ -99,6 +99,7 @@ class ProductSerializer(serializers.ModelSerializer):
 
 
 class StorefrontProductSerializer(serializers.ModelSerializer):
+    category_id = serializers.IntegerField(read_only=True)
     category = serializers.CharField(source="category.name", allow_null=True)
     images = serializers.SlugRelatedField(many=True, read_only=True, slug_field="image_url")
     available_stock = serializers.IntegerField()
@@ -106,8 +107,8 @@ class StorefrontProductSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = [
-            "id", "name", "description", "category", "unit_price", "currency",
-            "images", "available_stock",
+            "id", "name", "description", "category", "category_id", "unit_price", "currency",
+            "images", "available_stock", "specifications",
         ]
 
 

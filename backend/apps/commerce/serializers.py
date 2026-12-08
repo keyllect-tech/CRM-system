@@ -104,6 +104,8 @@ class OrderCreateSerializer(serializers.Serializer):
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     customer_name = serializers.CharField(source="customer.name", read_only=True)
+    customer_phone = serializers.CharField(source="customer.phone", read_only=True)
+    delivery_address = serializers.CharField(source="customer.address", read_only=True)
     owner_name = serializers.CharField(source="owner.get_full_name", read_only=True)
     total = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     paid_amount = serializers.SerializerMethodField()
@@ -112,7 +114,7 @@ class OrderSerializer(serializers.ModelSerializer):
     class Meta:
         model = Order
         fields = [
-            "id", "number", "customer", "customer_name", "status", "currency",
+            "id", "number", "customer", "customer_name", "customer_phone", "delivery_address", "status", "currency",
             "discount_amount", "total", "paid_amount", "balance_due", "items",
             "owner", "owner_name", "notes", "placed_at", "created_at",
         ]

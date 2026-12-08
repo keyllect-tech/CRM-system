@@ -293,6 +293,8 @@ export type Order = {
   number: string;
   customer: number | null;
   customer_name: string;
+  customer_phone?: string;
+  delivery_address?: string;
   status: string;
   currency: "UZS" | "USD";
   discount_amount: string;
@@ -561,6 +563,10 @@ export function createOrderPayment(
     headers: { "Idempotency-Key": idempotencyKey },
     body: JSON.stringify(input),
   });
+}
+
+export function updateWebsiteOrder(orderId: number, action: "fulfill" | "cancel"): Promise<Order> {
+  return apiRequest(`/api/v1/orders/${orderId}/${action}-website/`, { method: "POST" });
 }
 
 export function getFinancialTransactions(

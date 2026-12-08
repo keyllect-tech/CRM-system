@@ -25,6 +25,8 @@ class OrderAccessPermission(BasePermission):
                 BusinessMembership.Role.MANAGER,
                 BusinessMembership.Role.CASHIER,
             }
+        if view.action in {"fulfill_website", "cancel_website"}:
+            return role in {BusinessMembership.Role.ADMIN, BusinessMembership.Role.MANAGER}
         return False
 
     def has_object_permission(self, request, view, obj):

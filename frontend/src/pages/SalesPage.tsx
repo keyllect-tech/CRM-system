@@ -10,6 +10,7 @@ import {
   getAllCustomers,
   getOrders,
   getAllProducts,
+  updateWebsiteOrder,
   type BusinessRole,
   type Order,
   type OrderInput,
@@ -73,6 +74,14 @@ export function SalesPage({ role }: { role: BusinessRole }) {
       setPaymentKey("");
     },
   });
+  const websiteMutation = useMutation({
+    mutationFn: ({ orderId, action }: { orderId: number; action: "fulfill" | "cancel" }) =>
+      updateWebsiteOrder(orderId, action),
+    onSuccess: async (order) => {
+      await invalidate();
+      toast.success(order.status === "fulfilled" ? "Заказ проведён, остаток обновлён" : "Заказ отменён");
+    },
+  });
 
   function resetForm() {
     setLines([{ ...emptyLine }]);
@@ -93,7 +102,7 @@ export function SalesPage({ role }: { role: BusinessRole }) {
     return total + (product ? Number(product.unit_price) * Number(line.quantity || 0) : 0);
   }, 0);
   const estimatedTotal = Math.max(0, subtotal - Number(discount || 0));
-  const saleError = saleMutation.error ?? paymentMutation.error;
+  const saleError = saleMutation.error ?? paymentMutation.error ?? websiteMutation.error;
   const canDiscount = role === "ADMIN" || role === "MANAGER";
 
   function submitSale(event: FormEvent<HTMLFormElement>) {
@@ -164,7 +173,7 @@ export function SalesPage({ role }: { role: BusinessRole }) {
         {orders.isPending ? <div className="p-8 text-center text-sm text-muted-foreground">Загружаем заказы...</div>
           : orders.isError ? <div role="alert" className="p-8 text-center text-sm text-destructive">{errorText(orders.error)}</div>
             : orders.data?.results.length === 0 ? <div className="p-12 text-center"><p className="font-medium">Продаж пока нет</p><p className="mt-1 text-sm text-muted-foreground">Создайте первую продажу, чтобы увидеть её здесь.</p></div>
-              : <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="border-b border-border bg-muted/40 text-xs text-muted-foreground"><tr><th className="px-5 py-3 font-medium">Заказ</th><th className="px-5 py-3 font-medium">Покупатель</th><th className="px-5 py-3 font-medium">Дата</th><th className="px-5 py-3 font-medium">Сумма</th><th className="px-5 py-3 font-medium">Оплачено</th><th className="px-5 py-3 font-medium">Долг</th><th className="px-5 py-3 text-right font-medium">Действие</th></tr></thead><tbody className="divide-y divide-border">{orders.data?.results.map((order) => <tr key={order.id}><td className="px-5 py-3.5"><div className="font-medium">{order.number}</div><div className="text-xs text-muted-foreground">{order.items.length} поз.</div></td><td className="px-5 py-3.5">{order.customer_name || "Розничный покупатель"}</td><td className="px-5 py-3.5">{order.placed_at ? new Date(order.placed_at).toLocaleString("ru-RU") : "—"}</td><td className="px-5 py-3.5">{money(order.total, order.currency)}</td><td className="px-5 py-3.5">{money(order.paid_amount, order.currency)}</td><td className="px-5 py-3.5">{money(order.balance_due, order.currency)}</td>              <td className="px-5 py-3.5 text-right">{Number(order.balance_due) > 0 && <Button variant="outline" size="sm" onClick={() => { setPaymentOrder(order); setPaymentAmount(order.balance_due); setPaymentKey(crypto.randomUUID()); }}><CreditCard size={14} />Оплатить</Button>}</td></tr>)}</tbody></table></div>}
+              : <div className="overflow-x-auto"><table className="w-full min-w-[850px] text-left text-sm"><thead className="border-b border-border bg-muted/40 text-xs text-muted-foreground"><tr><th className="px-5 py-3 font-medium">Заказ</th><th className="px-5 py-3 font-medium">Покупатель</th><th className="px-5 py-3 font-medium">Дата</th><th className="px-5 py-3 font-medium">Сумма</th><th className="px-5 py-3 font-medium">Оплачено</th><th className="px-5 py-3 font-medium">Долг</th><th className="px-5 py-3 text-right font-medium">Действие</th></tr></thead><tbody className="divide-y divide-border">{orders.data?.results.map((order) => <tr key={order.id}><td className="px-5 py-3.5"><div className="font-medium">{order.number}</div><div className="text-xs text-muted-foreground">{order.items.length} поз.</div>{order.number.startsWith("WEB-") && <div className="text-xs text-muted-foreground">{order.status === "draft" ? "Сайт · новый заказ" : order.status === "cancelled" ? "Сайт · отменён" : "Сайт · проведён"}</div>}</td><td className="px-5 py-3.5">{order.customer_name || "Розничный покупатель"}{order.number.startsWith("WEB-") && <div className="mt-1 text-xs text-muted-foreground">{[order.customer_phone, order.delivery_address, order.notes].filter(Boolean).join(" · ")}</div>}</td><td className="px-5 py-3.5">{order.placed_at ? new Date(order.placed_at).toLocaleString("ru-RU") : "—"}</td><td className="px-5 py-3.5">{money(order.total, order.currency)}</td><td className="px-5 py-3.5">{money(order.paid_amount, order.currency)}</td><td className="px-5 py-3.5">{money(order.balance_due, order.currency)}</td>              <td className="px-5 py-3.5 text-right">{order.number.startsWith("WEB-") && order.status === "draft" && canDiscount && <div className="inline-flex gap-2"><Button size="sm" disabled={websiteMutation.isPending} onClick={() => websiteMutation.mutate({ orderId: order.id, action: "fulfill" })}>Провести</Button><Button variant="outline" size="sm" disabled={websiteMutation.isPending} onClick={() => websiteMutation.mutate({ orderId: order.id, action: "cancel" })}>Отменить</Button></div>}{order.status === "fulfilled" && Number(order.balance_due) > 0 && <Button variant="outline" size="sm" onClick={() => { setPaymentOrder(order); setPaymentAmount(order.balance_due); setPaymentKey(crypto.randomUUID()); }}><CreditCard size={14} />Оплатить</Button>}</td></tr>)}</tbody></table></div>}
       </CardContent></Card>
       {orders.data && orders.data.count > 50 && <div className="flex items-center justify-between text-sm"><span className="text-muted-foreground">Всего заказов: {orders.data.count}</span><div className="flex gap-2"><Button variant="outline" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Назад</Button><span className="px-2 py-2">{page} / {pageCount}</span><Button variant="outline" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>Далее</Button></div></div>}
     </div>

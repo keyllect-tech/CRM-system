@@ -209,6 +209,71 @@ class OrderViewSet(
                 self.get_serializer(order).data, status=status.HTTP_201_CREATED
             )
 
+    def _locked_website_order(self, order_id):
+        order = self.get_object()
+        if not order.idempotency_key.startswith("website:"):
+            raise ValidationError("Этот заказ оформлен вне сайта.")
+        return Order.objects.select_for_update().get(pk=order_id, business=order.business)
+
+    @action(detail=True, methods=["post"], url_path="fulfill-website")
+    @transaction.atomic
+    def fulfill_website(self, request, pk=None):
+        order = self._locked_website_order(pk)
+        if order.status == Order.Status.FULFILLED:
+            return Response(self.get_serializer(order).data)
+        if order.status != Order.Status.DRAFT:
+            raise ValidationError("Этот заказ уже не ожидает обработки.")
+        items = list(order.items.all())
+        products = {
+            product.pk: product for product in
+            Product.objects.select_for_update().filter(
+                pk__in=[item.product_id for item in items], business=order.business, active=True,
+            ).order_by("pk")
+        }
+        warehouses = list(Warehouse.objects.select_for_update().filter(business=order.business, active=True))
+        if len(warehouses) != 1:
+            raise ValidationError("Для продажи должен быть настроен ровно один активный склад.")
+        warehouse = warehouses[0]
+        quantities = {}
+        for item in items:
+            quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
+        for product_id, quantity in quantities.items():
+            product = products.get(product_id)
+            if not product or self._stock_balance(order.business, product, warehouse) < quantity:
+                raise ValidationError("Остатков недостаточно для проведения заказа.")
+        order.placed_at = timezone.now()
+        StockMovement.objects.bulk_create([
+            StockMovement(
+                business=order.business, product=products[product_id], kind=StockMovement.Kind.ISSUE,
+                quantity=quantity, source_warehouse=warehouse, reference=order.number,
+                note="Продажа с сайта", created_by=request.user, occurred_at=order.placed_at,
+            )
+            for product_id, quantity in quantities.items()
+        ])
+        order.status = Order.Status.FULFILLED
+        order.save(update_fields=["status", "placed_at", "updated_at"])
+        AuditLog.objects.create(
+            business=order.business, actor=request.user, action=AuditLog.Action.UPDATE,
+            entity_type="Order", entity_id=str(order.pk), changes={"status": order.status},
+        )
+        return Response(self.get_serializer(order).data)
+
+    @action(detail=True, methods=["post"], url_path="cancel-website")
+    @transaction.atomic
+    def cancel_website(self, request, pk=None):
+        order = self._locked_website_order(pk)
+        if order.status == Order.Status.CANCELLED:
+            return Response(self.get_serializer(order).data)
+        if order.status != Order.Status.DRAFT:
+            raise ValidationError("Этот заказ уже не ожидает обработки.")
+        order.status = Order.Status.CANCELLED
+        order.save(update_fields=["status", "updated_at"])
+        AuditLog.objects.create(
+            business=order.business, actor=request.user, action=AuditLog.Action.UPDATE,
+            entity_type="Order", entity_id=str(order.pk), changes={"status": order.status},
+        )
+        return Response(self.get_serializer(order).data)
+
     @action(detail=True, methods=["post"], url_path="payments")
     @transaction.atomic
     def payment(self, request, pk=None):
@@ -227,6 +292,8 @@ class OrderViewSet(
         order = Order.objects.select_for_update().get(
             pk=order.pk, business=request.business_membership.business
         )
+        if order.idempotency_key.startswith("website:") and order.status != Order.Status.FULFILLED:
+            raise ValidationError("Сначала проведите заказ с сайта.")
         existing = Payment.objects.filter(order=order, idempotency_key=key).first()
         if existing:
             order = self.get_queryset().get(pk=order.pk)

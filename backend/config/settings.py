@@ -246,6 +246,7 @@ if not DEBUG and any(
     raise RuntimeError("CORS_ALLOWED_ORIGINS must contain explicit HTTP(S) origins.")
 CORS_ALLOW_CREDENTIALS = env_bool("CORS_ALLOW_CREDENTIALS", False)
 STOREFRONT_CATALOG_ENABLED = env_bool("STOREFRONT_CATALOG_ENABLED", False)
+STOREFRONT_ORDER_OWNER = os.environ.get("STOREFRONT_ORDER_OWNER", "").strip()
 CORS_ALLOW_HEADERS = [*default_headers, "idempotency-key"]
 CSRF_TRUSTED_ORIGINS = list(
     dict.fromkeys(

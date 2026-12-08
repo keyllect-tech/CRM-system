@@ -254,7 +254,8 @@ class CatalogApiTests(APITestCase):
         self.assertEqual(public.data["count"], 1)
         self.assertEqual(public.data["results"][0], {
             "id": visible.pk, "name": "For sale", "description": "", "category": None,
-            "unit_price": "13.00", "currency": "UZS", "images": [], "available_stock": 0,
+            "category_id": None, "unit_price": "13.00", "currency": "UZS", "images": [],
+            "available_stock": 0, "specifications": {},
         })
 
         self.assertEqual(self.client.delete(reverse("product-detail", args=[visible.pk])).status_code, 204)

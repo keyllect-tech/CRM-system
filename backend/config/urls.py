@@ -12,6 +12,7 @@ from apps.businesses.views import (
 )
 from apps.core.views import HealthView, TestView
 from apps.customers.views import CustomerViewSet
+from apps.commerce.storefront import StorefrontCheckoutView
 from apps.commerce.views import OrderViewSet
 from apps.core.views import DashboardView, SalesReportView
 from apps.finance.views import FinancialTransactionViewSet
@@ -53,6 +54,7 @@ router.register("notifications", NotificationViewSet, basename="notification")
 
 urlpatterns = [
     path("api/v1/storefront/catalog/", StorefrontCatalogView.as_view(), name="storefront-catalog"),
+    path("api/v1/storefront/checkout/", StorefrontCheckoutView.as_view(), name="storefront-checkout"),
     path("admin/", admin.site.urls),
     path("health/", HealthView.as_view(), name="root-health"),
     path("api/v1/health/", HealthView.as_view(), name="health"),

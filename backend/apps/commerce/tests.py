@@ -1,6 +1,8 @@
 from decimal import Decimal
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient, APITestCase
 
@@ -82,6 +84,44 @@ class StoreOperationsApiTests(APITestCase):
             "payment_method": "cash",
             "items": [{"product": self.product.pk, "quantity": quantity}],
         }
+
+    @override_settings(STOREFRONT_CATALOG_ENABLED=True, STOREFRONT_ORDER_OWNER="admin-sales")
+    def test_public_checkout_has_server_price_and_staff_fulfils_once(self):
+        self._receive(5)
+        website = APIClient()
+        checkout = reverse("storefront-checkout")
+        key = str(uuid4())
+        body = {
+            "name": "Website customer", "phone": "+998901234567", "address": "Test address",
+            "items": [{"product": self.product.pk, "quantity": 2, "price": 1}],
+        }
+        self.assertEqual(website.post(checkout, body, format="json", HTTP_IDEMPOTENCY_KEY=key).status_code, 400)
+        self.product.show_in_storefront = True
+        self.product.save(update_fields=["show_in_storefront"])
+        created = website.post(checkout, body, format="json", HTTP_IDEMPOTENCY_KEY=key)
+        self.assertEqual(created.status_code, 201)
+        replay = website.post(checkout, body, format="json", HTTP_IDEMPOTENCY_KEY=key)
+        self.assertEqual(replay.data, created.data)
+        order = Order.objects.get(number=created.data["number"])
+        self.assertEqual(order.status, Order.Status.DRAFT)
+        self.assertEqual(order.total, Decimal("200.00"))
+        self.assertEqual(order.customer.phone, "+998901234567")
+        self.assertFalse(StockMovement.objects.filter(kind=StockMovement.Kind.ISSUE).exists())
+        self.assertFalse(Payment.objects.exists())
+
+        self._authenticate(self.manager)
+        payment = self.client.post(
+            reverse("order-payment", args=[order.pk]), {"amount": "1.00"},
+            format="json", HTTP_IDEMPOTENCY_KEY="website-prepayment-test",
+        )
+        self.assertEqual(payment.status_code, 400)
+        fulfill = reverse("order-fulfill-website", args=[order.pk])
+        self.assertEqual(self.client.post(fulfill).status_code, 200)
+        self.assertEqual(self.client.post(fulfill).status_code, 200)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.FULFILLED)
+        self.assertEqual(StockMovement.objects.get(kind=StockMovement.Kind.ISSUE).quantity, 2)
+        self.assertFalse(Payment.objects.exists())
 
     def test_receipt_records_stock_and_issue_rejects_negative_balance(self):
         self._authenticate(self.storekeeper)
