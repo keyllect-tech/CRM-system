@@ -255,6 +255,7 @@ export type Product = {
   barcode: string;
   specifications: Record<string, string>;
   active: boolean;
+  show_in_storefront: boolean;
   images: ProductImage[];
   available_stock: number;
   created_at: string;

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from django.db.models import (
     IntegerField,
@@ -8,8 +9,11 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 from django.utils import timezone
-from rest_framework import mixins, status, viewsets
-from rest_framework.exceptions import ValidationError
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from rest_framework import generics, mixins, status, viewsets
+from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from apps.businesses.permissions import HasBusinessCapability
@@ -24,10 +28,50 @@ from apps.inventory.serializers import (
     CategorySerializer,
     ProductSerializer,
     StockMovementSerializer,
+    StorefrontProductSerializer,
     SupplierSerializer,
     WarehouseSerializer,
 )
 from apps.operations.models import AuditLog
+
+
+def catalog_with_available_stock(queryset):
+    def movements(warehouse_field):
+        return (
+            StockMovement.objects.filter(
+                business_id=OuterRef("business_id"),
+                product_id=OuterRef("pk"),
+                **{f"{warehouse_field}__active": True},
+            )
+            .values("product_id")
+            .annotate(total=Sum("quantity"))
+            .values("total")
+        )
+
+    return queryset.select_related("category").prefetch_related("images").annotate(
+        available_stock=Coalesce(
+            Subquery(movements("destination_warehouse"), output_field=IntegerField()), Value(0)
+        ) - Coalesce(
+            Subquery(movements("source_warehouse"), output_field=IntegerField()), Value(0)
+        )
+    )
+
+
+@method_decorator(never_cache, name="dispatch")
+class StorefrontCatalogView(generics.ListAPIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    serializer_class = StorefrontProductSerializer
+
+    def get_queryset(self):
+        if not settings.STOREFRONT_CATALOG_ENABLED:
+            raise NotFound()
+        return catalog_with_available_stock(
+            Product.objects.filter(
+                business__slug="storepcshop", business__is_active=True,
+                active=True, show_in_storefront=True,
+            )
+        )
 
 
 class BusinessSearchMixin:
@@ -120,38 +164,8 @@ class ProductViewSet(BusinessSearchMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         business = self.request.business_membership.business
-        inbound = (
-            StockMovement.objects.filter(
-                business=business,
-                product_id=OuterRef("pk"),
-                destination_warehouse__active=True,
-            )
-            .values("product_id")
-            .annotate(total=Sum("quantity"))
-            .values("total")
-        )
-        outbound = (
-            StockMovement.objects.filter(
-                business=business,
-                product_id=OuterRef("pk"),
-                source_warehouse__active=True,
-            )
-            .values("product_id")
-            .annotate(total=Sum("quantity"))
-            .values("total")
-        )
-        queryset = (
-            Product.objects.filter(business=business)
-            .select_related("category", "supplier")
-            .prefetch_related("images")
-            .annotate(
-                available_stock=Coalesce(
-                    Subquery(inbound, output_field=IntegerField()), Value(0)
-                )
-                - Coalesce(
-                    Subquery(outbound, output_field=IntegerField()), Value(0)
-                )
-            )
+        queryset = catalog_with_available_stock(
+            Product.objects.filter(business=business).select_related("supplier")
         )
         active = self.request.query_params.get("active")
         if active in {"true", "false"}:

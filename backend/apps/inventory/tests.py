@@ -1,9 +1,18 @@
+import json
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient, APITestCase
 
 from apps.businesses.models import Business, BusinessMembership
 from apps.inventory.models import Category, Product, Warehouse
+from apps.operations.models import IntegrationEvent
 
 
 class CatalogApiTests(APITestCase):
@@ -167,3 +176,86 @@ class CatalogApiTests(APITestCase):
             format="json",
         )
         self.assertEqual(created.status_code, 403)
+
+    def test_storefront_import_previews_then_saves_products_once(self):
+        categories = [{"id": 7, "name_ru": "Website catalog", "slug": "website-catalog"}]
+        products = [{
+            "id": 42,
+            "category_id": 7,
+            "slug": "website-product",
+            "name_ru": "Website product",
+            "name_uz": "Mahsulot",
+            "price": 1250000,
+            "stock": 99,
+            "images": ["https://example.test/product.jpg"],
+        }]
+        with TemporaryDirectory() as directory:
+            category_file = Path(directory) / "categories.json"
+            product_file = Path(directory) / "products.json"
+            category_file.write_text(json.dumps(categories), encoding="utf-8")
+            product_file.write_text(json.dumps(products), encoding="utf-8")
+            options = {"categories": category_file, "products": product_file, "stdout": StringIO()}
+
+            call_command("import_storefront_catalog", **options)
+            self.assertFalse(Product.objects.filter(sku="STOREPCSHOP-42").exists())
+            self.assertFalse(IntegrationEvent.objects.filter(provider="storepcshop.uz").exists())
+
+            call_command("import_storefront_catalog", apply=True, **options)
+            product = Product.objects.get(sku="STOREPCSHOP-42")
+            self.assertEqual(product.images.get().image_url, "https://example.test/product.jpg")
+            product.name = "Edited in CRM"
+            product.save(update_fields=["name"])
+            call_command("import_storefront_catalog", apply=True, **options)
+
+            products.append({"id": 43, "category_id": 999, "name_ru": "Invalid product", "price": 1})
+            product_file.write_text(json.dumps(products), encoding="utf-8")
+            with self.assertRaises(CommandError):
+                call_command("import_storefront_catalog", apply=True, **options)
+
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(reverse("product-detail", args=[product.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["name"], "Edited in CRM")
+        self.assertEqual(response.data["unit_price"], "1250000.00")
+        self.assertEqual(response.data["available_stock"], 0)
+        self.assertEqual(Product.objects.filter(sku__startswith="STOREPCSHOP-").count(), 1)
+
+    @override_settings(STOREFRONT_CATALOG_ENABLED=False)
+    def test_storefront_is_disabled_until_configured(self):
+        self.assertEqual(self.client.get(reverse("storefront-catalog")).status_code, 404)
+
+    @override_settings(STOREFRONT_CATALOG_ENABLED=True)
+    def test_only_published_active_products_show_on_storefront_with_public_fields(self):
+        other_business = Business.objects.create(name="Other store", slug="other-store")
+        for business, sku, active in (
+            (self.business, "SITE-ARCHIVED", False),
+            (other_business, "SITE-OTHER", True),
+        ):
+            Product.objects.create(
+                business=business, sku=sku, name=sku, unit_price="10.00",
+                active=active, show_in_storefront=True,
+            )
+        visible = Product.objects.create(
+            business=self.business, sku="SITE-PUBLISHED", name="For sale",
+            unit_price="12.00", purchase_price="4.00", barcode="private-code",
+        )
+        self.assertEqual(self.client.get(reverse("storefront-catalog")).data["count"], 0)
+
+        self.client.force_authenticate(self.manager)
+        change = self.client.patch(
+            reverse("product-detail", args=[visible.pk]),
+            {"show_in_storefront": True, "unit_price": "13.00"}, format="json",
+        )
+        self.assertEqual(change.status_code, 200)
+
+        public = APIClient().get(reverse("storefront-catalog"))
+        self.assertEqual(public.status_code, 200)
+        self.assertIn("no-store", public["Cache-Control"])
+        self.assertEqual(public.data["count"], 1)
+        self.assertEqual(public.data["results"][0], {
+            "id": visible.pk, "name": "For sale", "description": "", "category": None,
+            "unit_price": "13.00", "currency": "UZS", "images": [], "available_stock": 0,
+        })
+
+        self.assertEqual(self.client.delete(reverse("product-detail", args=[visible.pk])).status_code, 204)
+        self.assertEqual(APIClient().get(reverse("storefront-catalog")).data["count"], 0)

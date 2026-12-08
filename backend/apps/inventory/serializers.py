@@ -57,7 +57,7 @@ class ProductSerializer(serializers.ModelSerializer):
         fields = [
             "id", "sku", "name", "description", "category", "supplier",
             "unit_price", "purchase_price", "currency", "barcode",
-            "specifications", "active", "images", "available_stock",
+            "specifications", "active", "show_in_storefront", "images", "available_stock",
             "created_at", "updated_at",
         ]
         read_only_fields = ["id", "available_stock", "created_at", "updated_at"]
@@ -96,6 +96,19 @@ class ProductSerializer(serializers.ModelSerializer):
         ProductImage.objects.bulk_create(
             [ProductImage(product=product, **image) for image in images]
         )
+
+
+class StorefrontProductSerializer(serializers.ModelSerializer):
+    category = serializers.CharField(source="category.name", allow_null=True)
+    images = serializers.SlugRelatedField(many=True, read_only=True, slug_field="image_url")
+    available_stock = serializers.IntegerField()
+
+    class Meta:
+        model = Product
+        fields = [
+            "id", "name", "description", "category", "unit_price", "currency",
+            "images", "available_stock",
+        ]
 
 
 class WarehouseSerializer(serializers.ModelSerializer):

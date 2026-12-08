@@ -28,6 +28,7 @@ type ProductFormState = {
   purchase_price: string;
   currency: "UZS" | "USD";
   active: boolean;
+  show_in_storefront: boolean;
   barcode: string;
   specifications: string;
   images: string;
@@ -43,6 +44,7 @@ const emptyForm: ProductFormState = {
   purchase_price: "",
   currency: "UZS",
   active: true,
+  show_in_storefront: false,
   barcode: "",
   specifications: "",
   images: "",
@@ -73,6 +75,7 @@ function toInput(form: ProductFormState): ProductInput {
     barcode: form.barcode.trim(),
     specifications,
     active: form.active,
+    show_in_storefront: form.show_in_storefront,
     images,
   };
 }
@@ -171,6 +174,7 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
       purchase_price: product.purchase_price ?? "",
       currency: product.currency,
       active: product.active,
+      show_in_storefront: product.show_in_storefront ?? false,
       barcode: product.barcode,
       specifications: Object.entries(product.specifications ?? {}).map(([key, value]) => `${key}=${value}`).join("\n"),
       images: product.images.map((image) => image.image_url).join("\n"),
@@ -233,6 +237,7 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
           <label className="text-sm">Закупочная цена<input type="number" min="0" step="0.01" className="form-input mt-1" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} /></label>
           <label className="text-sm">Валюта<select className="form-input mt-1" value={form.currency} onChange={(event) => setForm({ ...form, currency: event.target.value as ProductFormState["currency"] })}><option value="UZS">UZS</option><option value="USD">USD</option></select></label>
           <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />Активный товар</label>
+          <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={form.show_in_storefront} onChange={(event) => setForm({ ...form, show_in_storefront: event.target.checked })} />Показывать на сайте</label>
           <label className="text-sm">Категория<select className="form-input mt-1" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}><option value="">Без категории</option>{categories.data?.results.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
           <label className="text-sm">Поставщик<select className="form-input mt-1" value={form.supplier} onChange={(event) => setForm({ ...form, supplier: event.target.value })}><option value="">Не указан</option>{suppliers.data?.results.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
           <label className="text-sm lg:col-span-3">Описание<textarea className="form-input mt-1 min-h-20 py-2" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>

@@ -64,6 +64,7 @@ class Product(models.Model):
     barcode = models.CharField(max_length=80, blank=True)
     specifications = models.JSONField(default=dict, blank=True)
     active = models.BooleanField(default=True)
+    show_in_storefront = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
