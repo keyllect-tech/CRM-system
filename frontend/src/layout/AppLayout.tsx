@@ -74,7 +74,7 @@ export function AppLayout({ profile, dark, onToggleTheme }: AppLayoutProps) {
     <div className="min-h-screen bg-background text-foreground">
       {mobileOpen && <button aria-label="Закрыть меню" className="fixed inset-0 z-30 bg-slate-950/40 lg:hidden" onClick={() => setMobileOpen(false)} />}
       <aside className={`fixed inset-y-0 left-0 z-40 flex w-[260px] flex-col border-r border-border bg-card transition-transform lg:translate-x-0 ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}>
-        <div className="flex h-[76px] items-center justify-between border-b border-border px-6">
+        <div className="flex h-[76px] shrink-0 items-center justify-between border-b border-border px-6">
           <Link to="/" className="flex items-center gap-3" onClick={() => setMobileOpen(false)}>
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-white">
               <span className="text-sm font-bold tracking-tight">SP</span>
@@ -86,7 +86,7 @@ export function AppLayout({ profile, dark, onToggleTheme }: AppLayoutProps) {
           </Link>
           <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Закрыть меню" onClick={() => setMobileOpen(false)}><X size={18} /></Button>
         </div>
-        <div className="px-4 pt-6">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-2 pt-6">
           <p className="px-3 pb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Рабочее пространство</p>
           <nav className="space-y-1">
             {visibleNavigation.map(({ label, path, icon: Icon }) => (
@@ -100,7 +100,7 @@ export function AppLayout({ profile, dark, onToggleTheme }: AppLayoutProps) {
             <Settings size={18} strokeWidth={1.8} /><span>Настройки</span>
           </NavLink>}
         </div>
-        <div className="mt-auto p-4">
+        <div className="shrink-0 p-4">
           <div className="rounded-xl bg-slate-900 p-4 text-white dark:bg-slate-800">
             <div className="mb-3 grid h-9 w-9 place-items-center rounded-lg bg-white/10"><CircleHelp size={18} /></div>
             <p className="text-sm font-semibold">Нужна помощь?</p>

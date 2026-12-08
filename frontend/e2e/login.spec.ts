@@ -9,7 +9,8 @@ test("guest is directed to the Russian sign-in page", async ({ page }) => {
   await expect(page.getByLabel("Пароль", { exact: true })).toBeVisible();
 });
 
-test("authenticated dashboard renders its navigation when the API is offline", async ({ page }) => {
+test("an admin can navigate and sign out in a short window when the API is offline", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 680 });
   await page.addInitScript(() => sessionStorage.setItem("access_token", "test-token"));
   await page.route("**/api/v1/me/", (route) =>
     route.fulfill({
@@ -37,6 +38,12 @@ test("authenticated dashboard renders its navigation when the API is offline", a
   await expect(page.getByRole("heading", { name: /Добро пожаловать/ })).toBeVisible();
   await expect(page.getByRole("navigation").getByRole("link", { name: "Клиенты" })).toBeVisible();
   await expect(page.getByText("API нет связи")).toBeVisible();
+
+  const logout = page.getByRole("button", { name: "Выйти из аккаунта" });
+  await expect(logout).toBeInViewport();
+  await logout.click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "С возвращением" })).toBeVisible();
 });
 
 test("admin can add an employee using the employee API", async ({ page }) => {
