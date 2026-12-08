@@ -1,3 +1,4 @@
+from decimal import Decimal
 from uuid import uuid4
 
 from django.conf import settings
@@ -12,6 +13,7 @@ from rest_framework.views import APIView
 
 from apps.businesses.models import BusinessMembership
 from apps.commerce.models import Order, OrderItem
+from apps.core.exceptions import Conflict
 from apps.customers.models import Customer
 from apps.inventory.models import Product
 from apps.inventory.views import catalog_with_available_stock
@@ -20,6 +22,10 @@ from apps.inventory.views import catalog_with_available_stock
 class CheckoutItemSerializer(serializers.Serializer):
     product = serializers.IntegerField(min_value=1)
     quantity = serializers.IntegerField(min_value=1, max_value=100)
+    expected_unit_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal("0.00"), required=False,
+    )
+    expected_currency = serializers.ChoiceField(choices=["UZS", "USD"], required=False)
 
 
 class CheckoutSerializer(serializers.Serializer):
@@ -31,6 +37,7 @@ class CheckoutSerializer(serializers.Serializer):
 
 
 class CheckoutThrottle(AnonRateThrottle):
+    scope = "storefront_checkout"
     rate = "6/minute"
 
 
@@ -75,6 +82,17 @@ class StorefrontCheckoutView(APIView):
             product.available_stock < quantities[product.pk] for product in products
         ):
             raise ValidationError({"items": "Товар недоступен или его остаток изменился."})
+        products_by_id = {product.pk: product for product in products}
+        for item in values["items"]:
+            product = products_by_id[item["product"]]
+            if (
+                item.get("expected_unit_price", product.unit_price) != product.unit_price
+                or item.get("expected_currency", product.currency) != product.currency
+            ):
+                raise Conflict(
+                    "Цена товара изменилась. Проверьте корзину и подтвердите заказ ещё раз.",
+                    code="cart_price_changed",
+                )
         currencies = {product.currency for product in products}
         if len(currencies) != 1:
             raise ValidationError({"items": "Оформите товары с разной валютой отдельными заказами."})

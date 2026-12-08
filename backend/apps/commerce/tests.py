@@ -123,6 +123,51 @@ class StoreOperationsApiTests(APITestCase):
         self.assertEqual(StockMovement.objects.get(kind=StockMovement.Kind.ISSUE).quantity, 2)
         self.assertFalse(Payment.objects.exists())
 
+    @override_settings(STOREFRONT_CATALOG_ENABLED=True, STOREFRONT_ORDER_OWNER="admin-sales")
+    def test_storefront_checkout_rejects_stale_displayed_price(self):
+        self._receive(2)
+        self.product.show_in_storefront = True
+        self.product.save(update_fields=["show_in_storefront"])
+        website = APIClient()
+        body = {
+            "name": "Buyer", "phone": "+998901234567", "address": "Test address",
+            "items": [{
+                "product": self.product.pk, "quantity": 1,
+                "expected_unit_price": "90.00", "expected_currency": "UZS",
+            }],
+        }
+        address = "192.0.2.11"
+        for _ in range(7):
+            self.assertEqual(website.get(reverse("storefront-catalog"), REMOTE_ADDR=address).status_code, 200)
+        response = website.post(
+            reverse("storefront-checkout"), body, format="json",
+            HTTP_IDEMPOTENCY_KEY=str(uuid4()), REMOTE_ADDR=address,
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["error"]["code"], "cart_price_changed")
+        self.assertFalse(Order.objects.exists())
+        self.assertEqual(Customer.objects.count(), 1)
+
+        body["items"][0]["expected_unit_price"] = "100.00"
+        confirmed = website.post(
+            reverse("storefront-checkout"), body, format="json",
+            HTTP_IDEMPOTENCY_KEY=str(uuid4()), REMOTE_ADDR=address,
+        )
+        self.assertEqual(confirmed.status_code, 201)
+        self.assertEqual(Order.objects.get(number=confirmed.data["number"]).total, Decimal("100.00"))
+
+    def test_delete_customer_with_order_preserves_data_and_returns_conflict(self):
+        Order.objects.create(
+            business=self.business, customer=self.customer, owner=self.admin, number="EXISTING-SALE",
+        )
+        client = APIClient(raise_request_exception=False)
+        client.force_authenticate(self.manager)
+        response = client.delete(reverse("customer-detail", args=[self.customer.pk]))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["error"]["code"], "record_in_use")
+        self.assertTrue(Customer.objects.filter(pk=self.customer.pk).exists())
+        self.assertEqual(Order.objects.get(number="EXISTING-SALE").customer_id, self.customer.pk)
+
     def test_receipt_records_stock_and_issue_rejects_negative_balance(self):
         self._authenticate(self.storekeeper)
         self._receive(5)

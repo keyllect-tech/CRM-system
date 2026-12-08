@@ -8,6 +8,7 @@ from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.businesses.permissions import HasBusinessCapability
@@ -17,9 +18,15 @@ from apps.finance.models import FinancialTransaction
 from apps.inventory.models import Product, StockMovement
 
 
+class HealthThrottle(AnonRateThrottle):
+    scope = "health"
+    rate = "60/minute"
+
+
 class HealthView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
+    throttle_classes = [HealthThrottle]
 
     def get(self, request):
         try:

@@ -6,12 +6,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db.utils import DatabaseError
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
+from rest_framework.throttling import AnonRateThrottle
 
 from apps.activities.models import Activity
 from apps.businesses.models import Business, BusinessMembership
@@ -104,6 +106,18 @@ class PublicEndpointTests(SimpleTestCase):
         response = self.client.get("/api/v1/health/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data, {"status": "ok", "database": "ok"})
+
+    @patch("apps.core.views.connection")
+    def test_health_uses_its_own_rate_limit(self, connection):
+        address = "192.0.2.10"
+        anon = AnonRateThrottle()
+        cache_key = anon.cache_format % {"scope": anon.scope, "ident": address}
+        cache.set(cache_key, [anon.timer()] * anon.num_requests, anon.duration)
+        self.addCleanup(cache.delete, cache_key)
+        connection.cursor.return_value.__enter__.return_value.fetchone.return_value = (1,)
+
+        self.assertEqual(self.client.get("/api/v1/test/", REMOTE_ADDR=address).status_code, 429)
+        self.assertEqual(self.client.get("/health/", REMOTE_ADDR=address).status_code, 200)
 
     @patch("apps.core.views.connection")
     def test_health_reports_database_failure(self, connection):
