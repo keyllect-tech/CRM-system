@@ -330,18 +330,26 @@ test("product category, status and ordering filters reach the catalog API", asyn
       }),
     }),
   );
-  await page.route("**/api/v1/categories/**", (route) =>
-    route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        count: 1,
-        next: null,
-        previous: null,
-        results: [{ id: 7, name: "Процессоры", description: "", parent: null }],
-      }),
-    }),
-  );
+  const categoryRows = [
+    { id: 7, name: "Процессоры", description: "", parent: null },
+    { id: 8, name: "Для ПК", description: "", parent: 7 },
+  ];
+  await page.route("**/api/v1/categories/**", (route) => {
+    if (route.request().method() === "POST") {
+      const input = route.request().postDataJSON();
+      expect(input).toEqual({ name: "Игровые", description: "", parent: 8 });
+      const created = { ...input, id: 9 };
+      categoryRows.push(created);
+      return route.fulfill({ status: 201, json: created });
+    }
+    const remotePage = Number(new URL(route.request().url()).searchParams.get("page") ?? "1");
+    return route.fulfill({ json: {
+      count: categoryRows.length,
+      next: remotePage === 1 ? "?page=2" : null,
+      previous: null,
+      results: remotePage === 1 ? categoryRows.slice(0, 1) : categoryRows.slice(1),
+    } });
+  });
   await page.route("**/api/v1/suppliers/**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ count: 0, next: null, previous: null, results: [] }) }),
   );
@@ -357,6 +365,17 @@ test("product category, status and ordering filters reach the catalog API", asyn
 
   await page.goto("/products");
   await expect(page.getByRole("heading", { name: "Каталог товаров" })).toBeVisible();
+  const parent = page.getByLabel("Родительская категория");
+  await expect(parent.getByRole("option", { name: "Процессоры / Для ПК", exact: true })).toHaveCount(1);
+  await page.getByLabel("Название категории").fill("Игровые");
+  await parent.selectOption("8");
+  await page.getByRole("button", { name: "Добавить категорию" }).click();
+  await expect(page.getByLabel("Фильтр по категории").getByRole("option", {
+    name: "Процессоры / Для ПК / Игровые",
+  })).toHaveCount(1);
+  await page.getByLabel("Действие").selectOption("7");
+  await expect(parent.getByRole("option")).toHaveCount(1);
+
   await page.getByLabel("Фильтр по категории").selectOption("7");
   await page.getByLabel("Фильтр по статусу").selectOption("false");
   await page.getByLabel("Сортировка товаров").selectOption("-unit_price");

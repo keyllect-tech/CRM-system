@@ -8,12 +8,14 @@ import {
   archiveProduct,
   createCategory,
   createProduct,
-  getCategories,
+  getAllCategories,
   getProducts,
   getSuppliers,
+  updateCategory,
   updateProduct,
   type BusinessRole,
   type Category,
+  type CategoryInput,
   type Product,
   type ProductInput,
 } from "../lib/api";
@@ -92,6 +94,7 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
   const [form, setForm] = useState<ProductFormState>(emptyForm);
   const [categoryName, setCategoryName] = useState("");
   const [categoryParent, setCategoryParent] = useState("");
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const queryClient = useQueryClient();
   const canManage = role === "ADMIN" || role === "MANAGER";
   const products = useQuery({
@@ -104,7 +107,7 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
   });
   const categories = useQuery({
     queryKey: ["categories"],
-    queryFn: () => getCategories(),
+    queryFn: getAllCategories,
   });
   const suppliers = useQuery({
     queryKey: ["suppliers", "catalog"],
@@ -140,20 +143,35 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
       toast.success("Товар архивирован");
     },
   });
-  const addCategory = useMutation({
-    mutationFn: createCategory,
+  const saveCategory = useMutation({
+    mutationFn: ({ id, input }: { id?: number; input: CategoryInput }) =>
+      id === undefined ? createCategory(input) : updateCategory(id, input),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["categories"] });
-      setCategoryName("");
-      setCategoryParent("");
-      toast.success("Категория добавлена");
+      await refresh();
+      toast.success(editingCategory ? "Категория обновлена" : "Категория добавлена");
+      selectCategory(null);
     },
   });
+  const categoryOptions = useMemo(() => {
+    const all = categories.data ?? [];
+    const byId = new Map(all.map((category) => [category.id, category]));
+    return all.map((category) => {
+      const names = [category.name];
+      const branch = new Set([category.id]);
+      let parent = category.parent === null ? undefined : byId.get(category.parent);
+      while (parent && !branch.has(parent.id)) {
+        branch.add(parent.id);
+        names.unshift(parent.name);
+        parent = parent.parent === null ? undefined : byId.get(parent.parent);
+      }
+      return { category, branch, label: names.join(" / ") };
+    }).sort((first, second) => first.label.localeCompare(second.label, "ru"));
+  }, [categories.data]);
   const categoryMap = useMemo(
-    () => new Map((categories.data?.results ?? []).map((category: Category) => [category.id, category.name])),
-    [categories.data],
+    () => new Map(categoryOptions.map(({ category, label }) => [category.id, label])),
+    [categoryOptions],
   );
-  const error = create.error ?? update.error ?? archive.error ?? addCategory.error;
+  const error = create.error ?? update.error ?? archive.error ?? saveCategory.error ?? categories.error;
   const busy = create.isPending || update.isPending;
 
   function openCreate() {
@@ -195,11 +213,20 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
 
   function submitCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    addCategory.mutate({
-      name: categoryName.trim(),
-      description: "",
-      parent: categoryParent ? Number(categoryParent) : null,
+    saveCategory.mutate({
+      id: editingCategory?.id,
+      input: {
+        name: categoryName.trim(),
+        description: editingCategory?.description ?? "",
+        parent: categoryParent ? Number(categoryParent) : null,
+      },
     });
+  }
+
+  function selectCategory(category: Category | null) {
+    setEditingCategory(category);
+    setCategoryName(category?.name ?? "");
+    setCategoryParent(category?.parent == null ? "" : String(category.parent));
   }
 
   const result = products.data;
@@ -214,16 +241,20 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
       <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); setPage(1); setSearchText(search); }}>
         <div className="flex h-10 max-w-lg flex-1 items-center gap-2 rounded-lg border border-border bg-card px-3"><Search size={16} className="text-muted-foreground" /><input aria-label="Поиск товаров" className="w-full bg-transparent text-sm outline-none" placeholder="Название, SKU или штрихкод" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
         <Button type="submit" variant="outline">Найти</Button>
-        <select aria-label="Фильтр по категории" className="form-input w-auto min-w-40" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setPage(1); }}><option value="">Все категории</option>{categories.data?.results.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select>
+        <select aria-label="Фильтр по категории" className="form-input w-auto min-w-40" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setPage(1); }}><option value="">Все категории</option>{categoryOptions.map(({ category, label }) => <option key={category.id} value={category.id}>{label}</option>)}</select>
         <select aria-label="Фильтр по статусу" className="form-input w-auto min-w-36" value={activeFilter} onChange={(event) => { const value = event.target.value; setActiveFilter(value === "true" || value === "false" ? value : ""); setPage(1); }}><option value="">Все статусы</option><option value="true">Активные</option><option value="false">В архиве</option></select>
         <select aria-label="Сортировка товаров" className="form-input w-auto min-w-40" value={ordering} onChange={(event) => { setOrdering(event.target.value); setPage(1); }}><option value="name">По названию</option><option value="sku">По SKU</option><option value="unit_price">Цена: по возрастанию</option><option value="-unit_price">Цена: по убыванию</option></select>
       </form>
 
       {canManage && <Card><CardContent className="p-4">
-        <form className="flex flex-wrap items-end gap-3" onSubmit={submitCategory}>
-          <label className="min-w-[220px] flex-1 text-sm">Новая категория<input required maxLength={120} className="form-input mt-1" value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></label>
-          <label className="min-w-[180px] text-sm">Родительская категория<select className="form-input mt-1" value={categoryParent} onChange={(event) => setCategoryParent(event.target.value)}><option value="">Без родителя</option>{categories.data?.results.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-          <Button type="submit" variant="outline" disabled={addCategory.isPending}><Plus size={15} />Добавить категорию</Button>
+        <h3 className="mb-3 font-semibold">Категории и подкатегории</h3>
+        <form onSubmit={submitCategory}>
+          <fieldset className="flex flex-wrap items-end gap-3" disabled={saveCategory.isPending || !categories.isSuccess}>
+            <label className="min-w-[190px] text-sm">Действие<select className="form-input mt-1" value={editingCategory?.id ?? ""} onChange={(event) => selectCategory(categories.data?.find((item) => String(item.id) === event.target.value) ?? null)}><option value="">Создать категорию</option>{categoryOptions.map(({ category, label }) => <option key={category.id} value={category.id}>{label}</option>)}</select></label>
+            <label className="min-w-[180px] flex-1 text-sm">Название категории<input required maxLength={120} className="form-input mt-1" value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></label>
+            <label className="min-w-[190px] text-sm">Родительская категория<select className="form-input mt-1" value={categoryParent} onChange={(event) => setCategoryParent(event.target.value)}><option value="">Основная категория</option>{categoryOptions.filter(({ branch }) => !editingCategory || !branch.has(editingCategory.id)).map(({ category, label }) => <option key={category.id} value={category.id}>{label}</option>)}</select></label>
+            <Button type="submit" variant="outline" disabled={!categoryName.trim()}>{editingCategory ? "Сохранить категорию" : "Добавить категорию"}</Button>
+          </fieldset>
         </form>
       </CardContent></Card>}
 
@@ -238,7 +269,7 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
           <label className="text-sm">Валюта<select className="form-input mt-1" value={form.currency} onChange={(event) => setForm({ ...form, currency: event.target.value as ProductFormState["currency"] })}><option value="UZS">UZS</option><option value="USD">USD</option></select></label>
           <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />Активный товар</label>
           <label className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" checked={form.show_in_storefront} onChange={(event) => setForm({ ...form, show_in_storefront: event.target.checked })} />Показывать на сайте</label>
-          <label className="text-sm">Категория<select className="form-input mt-1" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}><option value="">Без категории</option>{categories.data?.results.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+          <label className="text-sm">Категория<select className="form-input mt-1" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}><option value="">Без категории</option>{categoryOptions.map(({ category, label }) => <option key={category.id} value={category.id}>{label}</option>)}</select></label>
           <label className="text-sm">Поставщик<select className="form-input mt-1" value={form.supplier} onChange={(event) => setForm({ ...form, supplier: event.target.value })}><option value="">Не указан</option>{suppliers.data?.results.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
           <label className="text-sm lg:col-span-3">Описание<textarea className="form-input mt-1 min-h-20 py-2" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
           <label className="text-sm">Характеристики (строка Ключ=значение)<textarea aria-label="Характеристики товара" className="form-input mt-1 min-h-20 py-2" value={form.specifications} onChange={(event) => setForm({ ...form, specifications: event.target.value })} /></label>

@@ -21,6 +21,7 @@ from apps.inventory.views import (
     ProductViewSet,
     StockMovementViewSet,
     StorefrontCatalogView,
+    StorefrontCategoryList,
     SupplierViewSet,
     WarehouseViewSet,
 )
@@ -53,6 +54,7 @@ router.register("audit-logs", AuditLogViewSet, basename="audit-log")
 router.register("notifications", NotificationViewSet, basename="notification")
 
 urlpatterns = [
+    path("api/v1/storefront/categories/", StorefrontCategoryList.as_view(), name="storefront-categories"),
     path("api/v1/storefront/catalog/", StorefrontCatalogView.as_view(), name="storefront-catalog"),
     path("api/v1/storefront/checkout/", StorefrontCheckoutView.as_view(), name="storefront-checkout"),
     path("admin/", admin.site.urls),

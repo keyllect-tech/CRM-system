@@ -444,10 +444,23 @@ export function getCategories(page = 1, search = ""): Promise<PaginatedResponse<
   return apiRequest(pagePath("categories", page, search));
 }
 
+export async function getAllCategories(): Promise<Category[]> {
+  const categories: Category[] = [];
+  for (let page = 1; ; page += 1) {
+    const response = await getCategories(page);
+    categories.push(...response.results);
+    if (!response.next) return categories;
+  }
+}
+
 export type CategoryInput = Omit<Category, "id">;
 
 export function createCategory(input: CategoryInput): Promise<Category> {
   return apiRequest("/api/v1/categories/", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateCategory(id: number, input: CategoryInput): Promise<Category> {
+  return apiRequest(`/api/v1/categories/${id}/`, { method: "PATCH", body: JSON.stringify(input) });
 }
 
 export function getSuppliers(page = 1, search = ""): Promise<PaginatedResponse<Supplier>> {

@@ -16,6 +16,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from apps.businesses.models import Business
 from apps.businesses.permissions import HasBusinessCapability
 from apps.inventory.models import (
     Category,
@@ -28,11 +29,40 @@ from apps.inventory.serializers import (
     CategorySerializer,
     ProductSerializer,
     StockMovementSerializer,
+    StorefrontCategorySerializer,
     StorefrontProductSerializer,
     SupplierSerializer,
     WarehouseSerializer,
 )
 from apps.operations.models import AuditLog
+
+
+@method_decorator(never_cache, name="dispatch")
+class StorefrontCategoryList(generics.ListAPIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    serializer_class = StorefrontCategorySerializer
+
+    def get_queryset(self):
+        if not settings.STOREFRONT_CATALOG_ENABLED:
+            raise NotFound()
+        return Category.objects.filter(
+            business__slug="storepcshop", business__is_active=True,
+        ).order_by("name", "id")
+
+
+def category_branch(business, category_id):
+    children = {}
+    for item_id, parent_id in Category.objects.filter(business=business).values_list("id", "parent_id"):
+        children.setdefault(parent_id, []).append(item_id)
+    seen = set()
+    remaining = [category_id]
+    while remaining:
+        item_id = remaining.pop()
+        if item_id not in seen:
+            seen.add(item_id)
+            remaining.extend(children.get(item_id, []))
+    return seen
 
 
 def catalog_with_available_stock(queryset):
@@ -118,6 +148,11 @@ class CategoryViewSet(BusinessSearchMixin, viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(business=self.request.business_membership.business)
 
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        Business.objects.select_for_update().only("pk").get(pk=request.business_membership.business_id)
+        return super().update(request, *args, **kwargs)
+
 
 class SupplierViewSet(
     BusinessSearchMixin,
@@ -172,7 +207,7 @@ class ProductViewSet(BusinessSearchMixin, viewsets.ModelViewSet):
             queryset = queryset.filter(active=active == "true")
         category = self.request.query_params.get("category")
         if category and category.isdecimal():
-            queryset = queryset.filter(category_id=int(category))
+            queryset = queryset.filter(category_id__in=category_branch(business, int(category)))
         return queryset
 
     def perform_create(self, serializer):

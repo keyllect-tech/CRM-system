@@ -260,3 +260,42 @@ class CatalogApiTests(APITestCase):
 
         self.assertEqual(self.client.delete(reverse("product-detail", args=[visible.pk])).status_code, 204)
         self.assertEqual(APIClient().get(reverse("storefront-catalog")).data["count"], 0)
+
+    @override_settings(STOREFRONT_CATALOG_ENABLED=True)
+    def test_seller_manages_and_filters_a_catalog_branch_without_creating_cycles(self):
+        self.client.force_authenticate(self.manager)
+        category_url = reverse("category-list")
+        root = self.client.post(category_url, {"name": "Computers", "description": "Private"}, format="json")
+        self.assertEqual(root.status_code, 201)
+        child = self.client.post(category_url, {"name": "Portable", "parent": root.data["id"]}, format="json")
+        self.assertEqual(child.status_code, 201)
+        leaf = self.client.post(category_url, {"name": "Gaming", "parent": child.data["id"]}, format="json")
+        self.assertEqual(leaf.status_code, 201)
+        foreign = Business.objects.create(name="Other category business", slug="other-category-business")
+        Category.objects.create(business=foreign, name="Foreign-only category")
+
+        product = self.client.post(reverse("product-list"), {
+            "name": "Gaming laptop", "sku": "CATEGORY-BRANCH-01",
+            "unit_price": "1000.00", "category": leaf.data["id"],
+        }, format="json")
+        self.assertEqual(product.status_code, 201)
+        self.assertEqual(self.client.get(reverse("product-list"), {"category": root.data["id"]}).data["count"], 1)
+
+        root_url = reverse("category-detail", args=[root.data["id"]])
+        self.assertEqual(self.client.patch(root_url, {"parent": leaf.data["id"]}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(root_url, {"parent": root.data["id"]}, format="json").status_code, 400)
+        self.assertIsNone(Category.objects.get(pk=root.data["id"]).parent_id)
+
+        guest = APIClient().get(reverse("storefront-categories"))
+        self.assertEqual(guest.status_code, 200)
+        self.assertEqual(guest.data["count"], 3)
+        self.assertIn({"id": leaf.data["id"], "name": "Gaming", "parent": child.data["id"]}, guest.data["results"])
+        self.assertNotIn("description", guest.data["results"][0])
+
+        moved = self.client.patch(reverse("category-detail", args=[leaf.data["id"]]), {
+            "name": "Gaming laptops", "parent": None,
+        }, format="json")
+        self.assertEqual(moved.status_code, 200)
+        self.assertEqual(self.client.get(reverse("product-list"), {"category": root.data["id"]}).data["count"], 0)
+        saved = Product.objects.get(pk=product.data["id"])
+        self.assertEqual(saved.category_id, leaf.data["id"])

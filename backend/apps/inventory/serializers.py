@@ -18,9 +18,27 @@ class CategorySerializer(serializers.ModelSerializer):
         read_only_fields = ["id"]
 
     def validate_parent(self, parent):
-        if parent and parent.business_id != self.context["request"].business_membership.business_id:
+        if parent is None:
+            return None
+        business_id = self.context["request"].business_membership.business_id
+        if parent.business_id != business_id:
             raise serializers.ValidationError("Родительская категория из другого бизнеса.")
+        if self.instance:
+            ancestors = dict(Category.objects.filter(business_id=business_id).values_list("id", "parent_id"))
+            seen = {self.instance.pk}
+            ancestor_id = parent.pk
+            while ancestor_id is not None:
+                if ancestor_id in seen:
+                    raise serializers.ValidationError("Выберите категорию вне редактируемой ветки.")
+                seen.add(ancestor_id)
+                ancestor_id = ancestors.get(ancestor_id)
         return parent
+
+
+class StorefrontCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Category
+        fields = ["id", "name", "parent"]
 
 
 class SupplierSerializer(serializers.ModelSerializer):
