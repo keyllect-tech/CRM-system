@@ -67,6 +67,7 @@ export function AppLayout({ profile, dark, onToggleTheme }: AppLayoutProps) {
 
   function handleSignOut() {
     signOut();
+    queryClient.clear();
     navigate("/login", { replace: true });
   }
 

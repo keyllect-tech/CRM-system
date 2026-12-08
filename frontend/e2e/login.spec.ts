@@ -46,6 +46,45 @@ test("an admin can navigate and sign out in a short window when the API is offli
   await expect(page.getByRole("heading", { name: "С возвращением" })).toBeVisible();
 });
 
+test("signing in after logout reloads data for the new session", async ({ page }) => {
+  let dashboardRequests = 0;
+  await page.addInitScript(() => sessionStorage.setItem("access_token", "first-token"));
+  await page.route("**/api/v1/me/", (route) => route.fulfill({
+    json: {
+      id: 7,
+      username: "admin",
+      first_name: "",
+      last_name: "",
+      email: "",
+      role: "ADMIN",
+      business: { id: "store-business", name: "StorePCShop", slug: "storepcshop" },
+    },
+  }));
+  await page.route("**/api/v1/health/", (route) => route.fulfill({ json: { status: "ok", database: "ok" } }));
+  await page.route("**/api/v1/dashboard/", (route) => {
+    dashboardRequests += 1;
+    return route.fulfill({
+      json: {
+        customers_count: 0,
+        orders_month_count: 0,
+        active_products_count: 0,
+        stock_units: 0,
+        revenue_by_currency: [],
+        daily_sales: [],
+      },
+    });
+  });
+  await page.route("**/api/v1/auth/token/", (route) => route.fulfill({ json: { access: "second-token", refresh: "second-refresh" } }));
+
+  await page.goto("/");
+  await expect.poll(() => dashboardRequests).toBe(1);
+  await page.getByRole("button", { name: "Выйти из аккаунта" }).click();
+  await page.getByLabel("Имя пользователя").fill("admin");
+  await page.getByLabel("Пароль", { exact: true }).fill("test-password");
+  await page.getByRole("button", { name: "Войти в систему" }).click();
+  await expect.poll(() => dashboardRequests).toBe(2);
+});
+
 test("admin can add an employee using the employee API", async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem("access_token", "test-token"));
   await page.route("**/api/v1/me/", (route) =>
