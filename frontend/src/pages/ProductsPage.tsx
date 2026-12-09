@@ -88,7 +88,7 @@ function toInput(form: ProductFormState): ProductInput {
     specifications,
     active: form.active,
     show_in_storefront: form.show_in_storefront,
-    remove_image_ids: form.removeImageIds,
+    ...(form.removeImageIds.length ? { remove_image_ids: form.removeImageIds } : {}),
   };
 }
 
@@ -233,7 +233,7 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
         name: categoryName.trim(),
         description: editingCategory?.description ?? "",
         parent: categoryParent ? Number(categoryParent) : null,
-        remove_photo: removeCategoryPhoto,
+        ...(removeCategoryPhoto ? { remove_photo: true } : {}),
       },
       photos: categoryPhoto ? [categoryPhoto] : [],
     });
