@@ -1,8 +1,11 @@
+import json
+
 from django.conf import settings
 from django.db import transaction
 from django.db.models import (
     IntegerField,
     OuterRef,
+    Prefetch,
     Subquery,
     Sum,
     Value,
@@ -21,6 +24,7 @@ from apps.businesses.permissions import HasBusinessCapability
 from apps.inventory.models import (
     Category,
     Product,
+    ProductImage,
     StockMovement,
     Supplier,
     Warehouse,
@@ -48,7 +52,7 @@ class StorefrontCategoryList(generics.ListAPIView):
             raise NotFound()
         return Category.objects.filter(
             business__slug="storepcshop", business__is_active=True,
-        ).order_by("name", "id")
+        ).select_related("uploaded_photo").defer("uploaded_photo__data").order_by("name", "id")
 
 
 def category_branch(business, category_id):
@@ -78,7 +82,9 @@ def catalog_with_available_stock(queryset):
             .values("total")
         )
 
-    return queryset.select_related("category").prefetch_related("images").annotate(
+    return queryset.select_related("category").prefetch_related(Prefetch(
+        "images", queryset=ProductImage.objects.select_related("uploaded_photo").defer("uploaded_photo__data"),
+    )).annotate(
         available_stock=Coalesce(
             Subquery(movements("destination_warehouse"), output_field=IntegerField()), Value(0)
         ) - Coalesce(
@@ -126,7 +132,21 @@ class BusinessSearchMixin:
         return queryset
 
 
-class CategoryViewSet(BusinessSearchMixin, viewsets.ModelViewSet):
+class CatalogUploadMixin:
+    def get_serializer(self, *args, **kwargs):
+        if "data" in kwargs and self.request.content_type.split(";", 1)[0] == "multipart/form-data":
+            try:
+                payload = json.loads(self.request.data["payload"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValidationError("Не удалось прочитать данные карточки.") from exc
+            if not isinstance(payload, dict):
+                raise ValidationError("Не удалось прочитать данные карточки.")
+            payload["photos"] = self.request.FILES.getlist("photos")
+            kwargs["data"] = payload
+        return super().get_serializer(*args, **kwargs)
+
+
+class CategoryViewSet(CatalogUploadMixin, BusinessSearchMixin, viewsets.ModelViewSet):
     serializer_class = CategorySerializer
     permission_classes = [HasBusinessCapability]
     search_fields = ("name", "description")
@@ -143,7 +163,7 @@ class CategoryViewSet(BusinessSearchMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         return Category.objects.filter(
             business=self.request.business_membership.business
-        ).select_related("parent")
+        ).select_related("parent", "uploaded_photo").defer("uploaded_photo__data")
 
     def perform_create(self, serializer):
         serializer.save(business=self.request.business_membership.business)
@@ -183,7 +203,7 @@ class SupplierViewSet(
         serializer.save(business=self.request.business_membership.business)
 
 
-class ProductViewSet(BusinessSearchMixin, viewsets.ModelViewSet):
+class ProductViewSet(CatalogUploadMixin, BusinessSearchMixin, viewsets.ModelViewSet):
     serializer_class = ProductSerializer
     permission_classes = [HasBusinessCapability]
     search_fields = ("sku", "name", "barcode", "description")

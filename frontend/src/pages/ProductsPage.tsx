@@ -33,7 +33,8 @@ type ProductFormState = {
   show_in_storefront: boolean;
   barcode: string;
   specifications: string;
-  images: string;
+  photos: File[];
+  removeImageIds: number[];
 };
 
 const emptyForm: ProductFormState = {
@@ -49,8 +50,19 @@ const emptyForm: ProductFormState = {
   show_in_storefront: false,
   barcode: "",
   specifications: "",
-  images: "",
+  photos: [],
+  removeImageIds: [],
 };
+
+const photoFormats = "image/jpeg,image/png,image/webp";
+
+function validatePhotoSizes(files: File[]) {
+  if (files.some((file) => file.size > 5 * 1024 * 1024)) {
+    toast.error("Выберите фотографии до 5 МБ каждая.");
+    return false;
+  }
+  return true;
+}
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : "Не удалось выполнить операцию.";
@@ -63,8 +75,6 @@ function toInput(form: ProductFormState): ProductInput {
     if (!key.trim() || !parts.length) throw new Error("Характеристики указывайте в формате «Ключ=значение».");
     specifications[key.trim()] = parts.join("=").trim();
   }
-  const images = form.images.split(/\r?\n/).map((image_url) => image_url.trim()).filter(Boolean)
-    .map((image_url, position) => ({ image_url, alt_text: form.name, position }));
   return {
     sku: form.sku.trim(),
     name: form.name.trim(),
@@ -78,7 +88,7 @@ function toInput(form: ProductFormState): ProductInput {
     specifications,
     active: form.active,
     show_in_storefront: form.show_in_storefront,
-    images,
+    remove_image_ids: form.removeImageIds,
   };
 }
 
@@ -94,6 +104,8 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
   const [form, setForm] = useState<ProductFormState>(emptyForm);
   const [categoryName, setCategoryName] = useState("");
   const [categoryParent, setCategoryParent] = useState("");
+  const [categoryPhoto, setCategoryPhoto] = useState<File | null>(null);
+  const [removeCategoryPhoto, setRemoveCategoryPhoto] = useState(false);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const queryClient = useQueryClient();
   const canManage = role === "ADMIN" || role === "MANAGER";
@@ -119,7 +131,7 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
     queryClient.invalidateQueries({ queryKey: ["categories"] }),
   ]);
   const create = useMutation({
-    mutationFn: createProduct,
+    mutationFn: ({ input, photos }: { input: ProductInput; photos: File[] }) => createProduct(input, photos),
     onSuccess: async () => {
       await refresh();
       toast.success("Товар добавлен в каталог");
@@ -128,7 +140,8 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
     },
   });
   const update = useMutation({
-    mutationFn: ({ id, input }: { id: number; input: Partial<ProductInput> }) => updateProduct(id, input),
+    mutationFn: ({ id, input, photos }: { id: number; input: ProductInput; photos: File[] }) =>
+      updateProduct(id, input, photos),
     onSuccess: async () => {
       await refresh();
       toast.success("Карточка товара обновлена");
@@ -144,8 +157,8 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
     },
   });
   const saveCategory = useMutation({
-    mutationFn: ({ id, input }: { id?: number; input: CategoryInput }) =>
-      id === undefined ? createCategory(input) : updateCategory(id, input),
+    mutationFn: ({ id, input, photos }: { id?: number; input: CategoryInput; photos: File[] }) =>
+      id === undefined ? createCategory(input, photos) : updateCategory(id, input, photos),
     onSuccess: async () => {
       await refresh();
       toast.success(editingCategory ? "Категория обновлена" : "Категория добавлена");
@@ -195,7 +208,8 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
       show_in_storefront: product.show_in_storefront ?? false,
       barcode: product.barcode,
       specifications: Object.entries(product.specifications ?? {}).map(([key, value]) => `${key}=${value}`).join("\n"),
-      images: product.images.map((image) => image.image_url).join("\n"),
+      photos: [],
+      removeImageIds: [],
     });
     setFormOpen(true);
   }
@@ -204,8 +218,8 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
     event.preventDefault();
     try {
       const input = toInput(form);
-      if (selected) update.mutate({ id: selected.id, input });
-      else create.mutate(input);
+      if (selected) update.mutate({ id: selected.id, input, photos: form.photos });
+      else create.mutate({ input, photos: form.photos });
     } catch (error) {
       toast.error(errorText(error));
     }
@@ -219,7 +233,9 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
         name: categoryName.trim(),
         description: editingCategory?.description ?? "",
         parent: categoryParent ? Number(categoryParent) : null,
+        remove_photo: removeCategoryPhoto,
       },
+      photos: categoryPhoto ? [categoryPhoto] : [],
     });
   }
 
@@ -227,8 +243,11 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
     setEditingCategory(category);
     setCategoryName(category?.name ?? "");
     setCategoryParent(category?.parent == null ? "" : String(category.parent));
+    setCategoryPhoto(null);
+    setRemoveCategoryPhoto(false);
   }
 
+  const savedImages = selected?.images.filter((image) => image.id === undefined || !form.removeImageIds.includes(image.id)) ?? [];
   const result = products.data;
 
   return (
@@ -253,6 +272,26 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
             <label className="min-w-[190px] text-sm">Действие<select className="form-input mt-1" value={editingCategory?.id ?? ""} onChange={(event) => selectCategory(categories.data?.find((item) => String(item.id) === event.target.value) ?? null)}><option value="">Создать категорию</option>{categoryOptions.map(({ category, label }) => <option key={category.id} value={category.id}>{label}</option>)}</select></label>
             <label className="min-w-[180px] flex-1 text-sm">Название категории<input required maxLength={120} className="form-input mt-1" value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></label>
             <label className="min-w-[190px] text-sm">Родительская категория<select className="form-input mt-1" value={categoryParent} onChange={(event) => setCategoryParent(event.target.value)}><option value="">Основная категория</option>{categoryOptions.filter(({ branch }) => !editingCategory || !branch.has(editingCategory.id)).map(({ category, label }) => <option key={category.id} value={category.id}>{label}</option>)}</select></label>
+            <div className="w-full">
+              <label className="block text-sm">Фото категории
+                <input type="file" accept={photoFormats} className="form-input mt-1 max-w-sm" onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  if (files.length && validatePhotoSizes(files)) {
+                    setCategoryPhoto(files[0]);
+                    setRemoveCategoryPhoto(false);
+                  }
+                  event.target.value = "";
+                }} />
+              </label>
+              {categoryPhoto ? <div className="mt-2 flex items-center gap-2 text-sm">
+                <span className="break-all">{categoryPhoto.name}</span>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setCategoryPhoto(null)}>Убрать файл</Button>
+              </div> : editingCategory?.photo_url && !removeCategoryPhoto && <div className="mt-2 flex items-center gap-2">
+                <img src={editingCategory.photo_url} alt={editingCategory.name} className="h-12 w-12 rounded object-cover" />
+                <Button type="button" variant="ghost" size="sm" onClick={() => setRemoveCategoryPhoto(true)}>Удалить фото</Button>
+              </div>}
+              {removeCategoryPhoto && <Button type="button" variant="ghost" size="sm" onClick={() => setRemoveCategoryPhoto(false)}>Вернуть фото</Button>}
+            </div>
             <Button type="submit" variant="outline" disabled={!categoryName.trim()}>{editingCategory ? "Сохранить категорию" : "Добавить категорию"}</Button>
           </fieldset>
         </form>
@@ -273,7 +312,35 @@ export function ProductsPage({ role }: { role: BusinessRole }) {
           <label className="text-sm">Поставщик<select className="form-input mt-1" value={form.supplier} onChange={(event) => setForm({ ...form, supplier: event.target.value })}><option value="">Не указан</option>{suppliers.data?.results.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
           <label className="text-sm lg:col-span-3">Описание<textarea className="form-input mt-1 min-h-20 py-2" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
           <label className="text-sm">Характеристики (строка Ключ=значение)<textarea aria-label="Характеристики товара" className="form-input mt-1 min-h-20 py-2" value={form.specifications} onChange={(event) => setForm({ ...form, specifications: event.target.value })} /></label>
-          <label className="text-sm">HTTPS-ссылки на изображения<textarea aria-label="Ссылки на изображения" className="form-input mt-1 min-h-20 py-2" placeholder="Одна ссылка на строку" value={form.images} onChange={(event) => setForm({ ...form, images: event.target.value })} /></label>
+          <div className="lg:col-span-3">
+            <label className="block text-sm">Фотографии товара
+              <input type="file" multiple accept={photoFormats} className="form-input mt-1 max-w-sm" onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                if (!files.length || !validatePhotoSizes(files)) return;
+                if (files.length + savedImages.length + form.photos.length > 8) {
+                  toast.error("Для товара можно выбрать до 8 фотографий.");
+                  return;
+                }
+                setForm({ ...form, photos: [...form.photos, ...files] });
+              }} />
+            </label>
+            <p className="mt-1 text-xs text-muted-foreground">JPG, PNG или WebP. До 8 фотографий, до 5 МБ каждая.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {savedImages.map((image, index) => <div key={image.id ?? index} className="flex items-center gap-1 rounded border p-1">
+                <img src={image.image_url} alt={image.alt_text || form.name} className="h-12 w-12 rounded object-cover" />
+                {image.id !== undefined && <Button type="button" variant="ghost" size="icon" aria-label={`Удалить фото ${index + 1}`}
+                  onClick={() => setForm({ ...form, removeImageIds: [...form.removeImageIds, image.id!] })}><X size={16} /></Button>}
+              </div>)}
+              {form.photos.map((file, index) => <div key={index} className="flex max-w-full items-center gap-1 rounded border px-2 text-sm">
+                <span className="break-all">{file.name}</span>
+                <Button type="button" variant="ghost" size="icon" aria-label={`Убрать файл ${file.name}`}
+                  onClick={() => setForm({ ...form, photos: form.photos.filter((_, i) => index !== i) })}><X size={16} /></Button>
+              </div>)}
+            </div>
+            {form.removeImageIds.length > 0 && <Button type="button" variant="ghost" size="sm" onClick={() =>
+              setForm({ ...form, removeImageIds: [] })}>Вернуть удалённые фото</Button>}
+          </div>
           <div className="flex items-end gap-2"><Button type="submit" disabled={busy}>{busy ? "Сохранение..." : "Сохранить товар"}</Button><Button type="button" variant="outline" onClick={() => setFormOpen(false)}>Отмена</Button></div>
         </form>
       </CardContent></Card>}

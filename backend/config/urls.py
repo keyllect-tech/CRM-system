@@ -27,6 +27,7 @@ from apps.inventory.views import (
 )
 from apps.organizations.views import ContactViewSet, OrganizationViewSet
 from apps.operations.views import AuditLogViewSet, NotificationViewSet
+from apps.inventory.photos import CatalogPhotoView
 from apps.sales.views import OpportunityViewSet
 from apps.service.views import RepairRequestViewSet, WarrantyViewSet
 
@@ -54,6 +55,7 @@ router.register("audit-logs", AuditLogViewSet, basename="audit-log")
 router.register("notifications", NotificationViewSet, basename="notification")
 
 urlpatterns = [
+    path("api/v1/catalog-photos/<uuid:pk>/", CatalogPhotoView.as_view(), name="catalog-photo"),
     path("api/v1/storefront/categories/", StorefrontCategoryList.as_view(), name="storefront-categories"),
     path("api/v1/storefront/catalog/", StorefrontCatalogView.as_view(), name="storefront-catalog"),
     path("api/v1/storefront/checkout/", StorefrontCheckoutView.as_view(), name="storefront-checkout"),

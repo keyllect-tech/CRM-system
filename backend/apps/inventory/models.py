@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -103,6 +105,28 @@ class ProductImage(models.Model):
 
     def __str__(self):
         return f"Image for {self.product.sku}"
+
+
+class CatalogPhoto(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    category = models.OneToOneField(
+        Category, on_delete=models.CASCADE, related_name="uploaded_photo", null=True,
+    )
+    product_image = models.OneToOneField(
+        ProductImage, on_delete=models.CASCADE, related_name="uploaded_photo", null=True,
+    )
+    data = models.BinaryField(editable=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(category__isnull=False, product_image__isnull=True)
+                    | Q(category__isnull=True, product_image__isnull=False)
+                ),
+                name="catalog_photo_has_one_owner",
+            ),
+        ]
 
 
 class Warehouse(models.Model):

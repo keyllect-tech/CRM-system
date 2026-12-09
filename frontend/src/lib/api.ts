@@ -91,7 +91,7 @@ async function rawApiRequest<T>(path: string, init: RequestInit = {}): Promise<T
     ...init,
     headers: {
       Accept: "application/json",
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init.headers,
     },
@@ -222,6 +222,7 @@ export type Category = {
   name: string;
   description: string;
   parent: number | null;
+  photo_url?: string | null;
 };
 
 export type Supplier = {
@@ -453,14 +454,22 @@ export async function getAllCategories(): Promise<Category[]> {
   }
 }
 
-export type CategoryInput = Omit<Category, "id">;
+export type CategoryInput = Omit<Category, "id" | "photo_url"> & { remove_photo?: boolean };
 
-export function createCategory(input: CategoryInput): Promise<Category> {
-  return apiRequest("/api/v1/categories/", { method: "POST", body: JSON.stringify(input) });
+function catalogRequestBody(input: object, photos: File[]) {
+  if (!photos.length) return JSON.stringify(input);
+  const form = new FormData();
+  form.append("payload", JSON.stringify(input));
+  for (const file of photos) form.append("photos", file);
+  return form;
 }
 
-export function updateCategory(id: number, input: CategoryInput): Promise<Category> {
-  return apiRequest(`/api/v1/categories/${id}/`, { method: "PATCH", body: JSON.stringify(input) });
+export function createCategory(input: CategoryInput, photos: File[] = []): Promise<Category> {
+  return apiRequest("/api/v1/categories/", { method: "POST", body: catalogRequestBody(input, photos) });
+}
+
+export function updateCategory(id: number, input: CategoryInput, photos: File[] = []): Promise<Category> {
+  return apiRequest(`/api/v1/categories/${id}/`, { method: "PATCH", body: catalogRequestBody(input, photos) });
 }
 
 export function getSuppliers(page = 1, search = ""): Promise<PaginatedResponse<Supplier>> {
@@ -507,14 +516,16 @@ export async function getAllProducts(
   }
 }
 
-export type ProductInput = Omit<Product, "id" | "available_stock" | "created_at" | "updated_at">;
+export type ProductInput = Omit<Product, "id" | "available_stock" | "created_at" | "updated_at" | "images"> & {
+  remove_image_ids?: number[];
+};
 
-export function createProduct(input: ProductInput): Promise<Product> {
-  return apiRequest("/api/v1/products/", { method: "POST", body: JSON.stringify(input) });
+export function createProduct(input: ProductInput, photos: File[] = []): Promise<Product> {
+  return apiRequest("/api/v1/products/", { method: "POST", body: catalogRequestBody(input, photos) });
 }
 
-export function updateProduct(id: number, input: Partial<ProductInput>): Promise<Product> {
-  return apiRequest(`/api/v1/products/${id}/`, { method: "PATCH", body: JSON.stringify(input) });
+export function updateProduct(id: number, input: Partial<ProductInput>, photos: File[] = []): Promise<Product> {
+  return apiRequest(`/api/v1/products/${id}/`, { method: "PATCH", body: catalogRequestBody(input, photos) });
 }
 
 export function archiveProduct(id: number): Promise<void> {

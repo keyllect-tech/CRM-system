@@ -1,17 +1,20 @@
 import json
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
+from PIL import Image
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient, APITestCase
 
 from apps.businesses.models import Business, BusinessMembership
-from apps.inventory.models import Category, Product, Warehouse
+from apps.inventory.models import CatalogPhoto, Category, Product, Warehouse
 from apps.operations.models import IntegrationEvent
 
 
@@ -34,6 +37,90 @@ class CatalogApiTests(APITestCase):
             business=self.business, user=user, role=role
         )
         return user
+
+    @staticmethod
+    def _image(name="photo.png", color="red"):
+        buffer = BytesIO()
+        Image.new("RGB", (48, 32), color=color).save(buffer, format="PNG")
+        return SimpleUploadedFile(name, buffer.getvalue(), content_type="image/png")
+
+    @override_settings(
+        STOREFRONT_CATALOG_ENABLED=True, SECURE_SSL_REDIRECT=False, ALLOWED_HOSTS=["crm.example.test"],
+    )
+    def test_catalog_file_uploads_are_served_and_can_be_replaced_or_removed(self):
+        self.client = APIClient(HTTP_HOST="crm.example.test")
+        self.client.force_authenticate(self.manager)
+        category = self.client.post(reverse("category-list"), {
+            "payload": json.dumps({"name": "Images from disk"}),
+            "photos": [self._image()],
+        }, format="multipart", secure=True)
+        self.assertEqual(category.status_code, 201, category.data)
+        category_url = reverse("category-detail", args=[category.data["id"]])
+        photos = [self._image("front.png"), self._image("back.png", color="blue")]
+        product = self.client.post(reverse("product-list"), {
+            "payload": json.dumps({
+                "sku": "FILE-PHOTOS", "name": "Uploaded product", "unit_price": "250.00",
+                "category": category.data["id"], "show_in_storefront": True,
+            }),
+            "photos": photos,
+        }, format="multipart", secure=True)
+        self.assertEqual(product.status_code, 201, product.data)
+        first, second = product.data["images"]
+        first_path = urlsplit(first["image_url"]).path
+        old_category_photo = urlsplit(category.data["photo_url"]).path
+        guest = APIClient(HTTP_HOST="crm.example.test")
+        public_product = guest.get(reverse("storefront-catalog"), secure=True).data["results"][0]
+        self.assertEqual(public_product["images"], [first["image_url"], second["image_url"]])
+        public_category = guest.get(reverse("storefront-categories"), secure=True).data["results"][0]
+        self.assertEqual(public_category["photo_url"], category.data["photo_url"])
+        for url in [old_category_photo, first_path]:
+            image = guest.get(url)
+            self.assertEqual(image.status_code, 200)
+            self.assertEqual(image["Content-Type"], "image/webp")
+            self.assertEqual(Image.open(BytesIO(image.content)).size, (48, 32))
+
+        detail = reverse("product-detail", args=[product.data["id"]])
+        legacy_edit = self.client.patch(detail, {
+            "unit_price": "260.00", "images": [first, second],
+        }, format="json", secure=True)
+        self.assertEqual(legacy_edit.status_code, 200, legacy_edit.data)
+        self.assertEqual(legacy_edit.data["images"], [first, second])
+        product_edit = self.client.patch(detail, {
+            "payload": json.dumps({"remove_image_ids": [first["id"]]}),
+            "photos": [self._image("new.png")],
+        }, format="multipart", secure=True)
+        self.assertEqual(product_edit.status_code, 200, product_edit.data)
+        self.assertEqual(product_edit.data["images"][0]["id"], second["id"])
+        self.assertEqual(product_edit.data["images"][0]["image_url"], second["image_url"])
+        self.assertEqual(guest.get(first_path).status_code, 404)
+
+        replaced = self.client.patch(category_url, {
+            "payload": "{}", "photos": [self._image(color="blue")],
+        }, format="multipart", secure=True)
+        self.assertEqual(replaced.status_code, 200, replaced.data)
+        self.assertNotEqual(replaced.data["photo_url"], category.data["photo_url"])
+        self.assertEqual(guest.get(old_category_photo).status_code, 404)
+        removed = self.client.patch(category_url, {"remove_photo": True}, format="json", secure=True)
+        self.assertIsNone(removed.data["photo_url"])
+        self.assertEqual(CatalogPhoto.objects.count(), 2)
+
+    def test_invalid_or_unauthorized_upload_never_creates_catalog_data(self):
+        self.client.force_authenticate(self.manager)
+        data = {
+            "payload": json.dumps({"sku": "BAD-FILE", "name": "Bad file", "unit_price": "1.00"}),
+            "photos": [self._image(), SimpleUploadedFile("fake.png", b"not a picture", "image/png")],
+        }
+        response = self.client.post(reverse("product-list"), data, format="multipart")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(Product.objects.filter(sku="BAD-FILE").exists())
+        self.assertFalse(CatalogPhoto.objects.exists())
+
+        self.client.force_authenticate(self.cashier)
+        response = self.client.post(reverse("category-list"), {
+            "payload": json.dumps({"name": "Unauthorized picture"}), "photos": [self._image()],
+        }, format="multipart")
+        self.assertEqual(response.status_code, 403, response.data)
+        self.assertFalse(Category.objects.filter(name="Unauthorized picture").exists())
 
     def test_manager_creates_product_and_cashier_can_only_read_it(self):
         self.client.force_authenticate(self.manager)
@@ -289,7 +376,9 @@ class CatalogApiTests(APITestCase):
         guest = APIClient().get(reverse("storefront-categories"))
         self.assertEqual(guest.status_code, 200)
         self.assertEqual(guest.data["count"], 3)
-        self.assertIn({"id": leaf.data["id"], "name": "Gaming", "parent": child.data["id"]}, guest.data["results"])
+        self.assertIn({
+            "id": leaf.data["id"], "name": "Gaming", "parent": child.data["id"], "photo_url": None,
+        }, guest.data["results"])
         self.assertNotIn("description", guest.data["results"][0])
 
         moved = self.client.patch(reverse("category-detail", args=[leaf.data["id"]]), {
